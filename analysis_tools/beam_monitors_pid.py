@@ -767,6 +767,7 @@ class BeamAnalysis:
                 w0 = corrected_second_hit[ch0]
                 w1 = corrected_second_hit[ch1]
                 #implementing a 10ns coincidence between the two PMTs on the same bar
+
                 if not np.isnan(v0) and not np.isnan(v1) and abs(v0-v1) < 10:
                     t5_bar_means.append(0.5 * (v0 + v1))
 
@@ -1053,7 +1054,7 @@ class BeamAnalysis:
         #need to make sure that the digitisation issues are also included !!
         self.df = self.df[self.df["digi_issues_bitmask"] == 0]
         
-        print(len(self.df), sum(self.df_all["is_kept"]))            
+        # print(len(self.df), sum(self.df_all["is_kept"]))            
         self.run_analysis = True
             
             
@@ -1142,12 +1143,16 @@ class BeamAnalysis:
 
             #now that we have the correct 1pe calibration, make the combination of ACT charges 
             self.df["act_eveto"] = self.df["act0_l"]+self.df["act0_r"]+self.df["act1_l"]+self.df["act1_r"]+self.df["act2_l"]+self.df["act2_r"]
+
+            self.df_all["act_eveto"] = self.df_all["act0_l"]+self.df_all["act0_r"]+self.df_all["act1_l"]+self.df_all["act1_r"]+self.df_all["act2_l"]+self.df_all["act2_r"]
             
             if self.there_is_ACT5:
                 self.df["act_tagger"] = self.df["act3_l"]+self.df["act3_r"]+self.df["act4_l"]+self.df["act4_r"]+self.df["act5_l"]+self.df["act5_r"]
+                self.df_all["act_tagger"] = self.df_all["act3_l"]+self.df_all["act3_r"]+self.df_all["act4_l"]+self.df_all["act4_r"]+self.df_all["act5_l"]+self.df_all["act5_r"]
             
             else:
                 self.df["act_tagger"] = self.df["act3_l"]+self.df["act3_r"]+self.df["act4_l"]+self.df["act4_r"]
+                self.df_all["act_tagger"] = self.df_all["act3_l"]+self.df_all["act3_r"]+self.df_all["act4_l"]+self.df_all["act4_r"]
 
             ax.set_yscale("log")
             ax.legend(fontsize = 16)
@@ -1885,7 +1890,11 @@ class BeamAnalysis:
             if abs(self.run_momentum) > 700: 
                 x_max = 10
                 
-            else :
+            elif abs(self.run_momentum) > 400 and abs(self.run_momentum) < 480:
+                x_max = 30
+            elif abs(self.run_momentum) < 250:
+                x_max = 7
+            else:
                 x_max = 20
             mask = (bin_centers >= x_min) & (bin_centers <= x_max)
             # Find the bin index with the minimum count in that range
@@ -1972,14 +1981,20 @@ class BeamAnalysis:
             nominal_mu_TOF = self.nominal_tof["Muons"] - electron_tof_offset
             nominal_pi_TOF = self.nominal_tof["Pions"] - electron_tof_offset
 
+            print(f"Nominal pion TOF: {nominal_pi_TOF:.2f} ns")
+
             h, _,_ = ax.hist(self.df["tof"], bins = bins, histtype = "step", label = f"All particles")
 
             bin_centers = 0.5 * (bins[:-1] + bins[1:])
-            margin = 0.8 #ns
+            margin = 0.4 #ns
+            if abs(self.run_momentum) < 230:
+                margin = 0.4 #ns
+                mask_pi = (bin_centers <= nominal_pi_TOF+margin) & (bin_centers >= nominal_pi_TOF-margin)
+            else:
+                mask_pi = (bin_centers <= nominal_pi_TOF+0.6) & (bin_centers >= nominal_pi_TOF-0.2)
             mask_mu = (bin_centers <= nominal_mu_TOF+margin) & (bin_centers >= nominal_mu_TOF-margin)
 
-            mask_pi = (bin_centers <= nominal_pi_TOF+margin) 
-            #& (bin_centers >= nominal_pi_TOF-margin)
+            
 
             
             # Find the bin index with the minimum count in that range
@@ -2277,7 +2292,9 @@ class BeamAnalysis:
         
         psp = psp.reset_index(drop=True) #so we can use index entries instead of float ones
         
-        g4_energy = psp["#Kinectic_energy [GeV]"].to_numpy() * 1e3 
+        #stopping-power table axes: kinetic energy [GeV] and dE/dx [MeV/mm]
+        g4_ke_gev = psp["#Kinectic_energy [GeV]"].to_numpy()
+        g4_stpw = psp["Total_st_pw [MeV/mm]"].to_numpy()
 
         
         for step in range(n_step):
@@ -2292,22 +2309,20 @@ class BeamAnalysis:
             for i in range(len(momentum)):
                 #We do not want to work with int (will reach unphysical values) 
                 momentum[i] = float(momentum[i])
-                p = np.argmin(np.abs(g4_energy - momentum[i]))  # index of closest value to the g4 energy
-                if p > len(psp["Total_st_pw [MeV/mm]"])-2:
-                    p = len(psp["Total_st_pw [MeV/mm]"])-2
-                    
 
-                particle_kinetic_energy = np.sqrt(momentum[i]**2 + masses[particle_name]**2) - masses[particle_name] 
+                particle_kinetic_energy = np.sqrt(momentum[i]**2 + masses[particle_name]**2) - masses[particle_name]
+                ke_gev = particle_kinetic_energy * 1e-3
 
+                #look up dE/dx at the ACTUAL kinetic energy (bracketed linear interpolation,
+                #clamped to the table ends rather than extrapolating a wrong segment)
+                stoppingPower = np.interp(ke_gev, g4_ke_gev, g4_stpw)
 
                 if verbose:
                     print(f"Particle type: {particle_name}")
-                    print(f"Step {step+1}/{n_step}, particle kinetic energy: {particle_kinetic_energy * 1e-3:.2f} MeV, stopping power: {psp['Total_st_pw [MeV/mm]'].iloc[p] * factor:.4f} MeV/mm, delta_L: {delta_L:.4f} mm, delta_t: {delta_t:.4f} ns")
-                
+                    print(f"Step {step+1}/{n_step}, particle kinetic energy: {particle_kinetic_energy:.2f} MeV, stopping power: {stoppingPower * factor:.4f} MeV/mm, delta_L: {delta_L:.4f} m, delta_t: {delta_t:.4f} ns")
 
-                #now modify the momentum 
-                stoppingPower = (psp["Total_st_pw [MeV/mm]"].iloc[p+1] - psp["Total_st_pw [MeV/mm]"].iloc[p]) / (psp["#Kinectic_energy [GeV]"][p+1] - psp["#Kinectic_energy [GeV]"].iloc[p]) * (particle_kinetic_energy *10**(-3) - psp["#Kinectic_energy [GeV]"].iloc[p]) + psp["Total_st_pw [MeV/mm]"].iloc[p]
 
+                #now modify the momentum
                 particle_kinetic_energy -= stoppingPower * factor * delta_L * 1e3
 
                 momentum[i] = np.sqrt((particle_kinetic_energy + masses[particle_name])**2 - masses[particle_name]**2)

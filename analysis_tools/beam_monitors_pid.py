@@ -1197,7 +1197,7 @@ class BeamAnalysis:
         else:
             electrons = "Electrons"
 
-        ax.axvline(self.eveto_cut, linestyle = '--', color = 'black', label = f'{electrons} above ACT0-2 = {self.eveto_cut:.1f} PE')
+        ax.axvline(self.eveto_cut, linestyle = '--', color = 'black', label = f'{electrons} above {self.eveto_cut:.1f} PE')
         
         
 
@@ -1207,10 +1207,10 @@ class BeamAnalysis:
             ax.axvline(self.eveto_cut, linestyle = '--', color = 'red', label = f'with tightening factor ({tightening_factor}%): {self.eveto_cut:.1f} PE')
         ax.set_yscale("log")
         ax.grid()
-        ax.set_xlabel("ACT0-2 total charge (PE)", fontsize = 18)
+        ax.set_xlabel("Upstream ACT total charge (PE)", fontsize = 18)
         ax.set_ylabel("Number of entries", fontsize = 18)
         ax.legend(fontsize = 16)
-        ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c)", fontsize = 20)
+        # ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c)", fontsize = 20)
         # ax.grid()
 
         self.pdf_global.savefig(fig)
@@ -1634,7 +1634,7 @@ class BeamAnalysis:
             ax.axvline(self.act35_cut_pi_mu, label = f"{lbl['mu'].upper()}s above ACT3-5 = {self.act35_cut_pi_mu:.1f} PE", color = "k", linestyle = "--")
             ax.legend(fontsize = 16)
             ax.set_ylabel("Number of events", fontsize = 18)
-            ax.set_xlabel("ACT3-5 total charge (PE)", fontsize = 18)
+            ax.set_xlabel("Downstream ACT total charge (PE)", fontsize = 18)
             ax.set_yscale("log")
             ax.grid()
             ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c) - ACT3-5 with mu-tag cut", fontsize = 20)
@@ -1881,8 +1881,8 @@ class BeamAnalysis:
 #             print(sum(muons_pions))
             
             
-            ax.hist(self.df["act_tagger"][self.df["is_electron"]],
-                    bins = bins, label = lbl["es"], histtype = "step", color = "red")
+            # ax.hist(self.df["act_tagger"][self.df["is_electron"]],
+            #         bins = bins, label = lbl["es"], histtype = "step", color = "red")
 
             bin_centers = 0.5 * (bins[:-1] + bins[1:])
             x_min = 1.5
@@ -1906,13 +1906,13 @@ class BeamAnalysis:
 
             cut_line_label = "Kaons above" if self.is_kaon_run else "Muons above"
 
-            ax.axvline(self.act35_cut_pi_mu, label = f"{cut_line_label} ACT3-5 = {self.act35_cut_pi_mu:.1f} PE", color = "k", linestyle = "--")
+            ax.axvline(self.act35_cut_pi_mu, label = f"{cut_line_label} {self.act35_cut_pi_mu:.1f} PE", color = "k", linestyle = "--")
             ax.legend(fontsize = 12)
             ax.set_ylabel("Number of events", fontsize = 18)
-            ax.set_xlabel("ACT3-5 total charge (PE)", fontsize = 18)
+            ax.set_xlabel("Downstream ACT total charge (PE)", fontsize = 18)
             ax.grid()
             # ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c)\nACT3-5 without muon tagger cut", fontsize = 20)
-            ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c)", fontsize = 20)
+            # ax.set_title(f"Run {self.run_number} ({self.run_momentum} MeV/c)", fontsize = 20)
             ax.set_yscale("log")
             self.pdf_global.savefig(fig)
             plt.close()
@@ -3150,11 +3150,11 @@ class BeamAnalysis:
         #Define the bounds inside which we will attempt the fits 
         if abs(self.run_momentum) > 350:
             times_of_flight_min = [ 8, 5, -70]
-            times_of_flight_max = [60, 50, 70 ]
+            times_of_flight_max = [45, 50, 70 ]
 
         elif there_is_proton:
             times_of_flight_min = [ 8, 5, -70]
-            times_of_flight_max = [60, 50, 70 ]
+            times_of_flight_max = [45, 50, 70 ]
 
         else:
             
@@ -3371,8 +3371,17 @@ class BeamAnalysis:
 
         
         #Check TOF for each particle type
+        #
+  
         h_mu, _ = np.histogram(self.df["tof_corr"][self.df["is_tighter_muon"]==1], bins = bins_tof)
-        
+
+
+        h_mu_and_pi, _ = np.histogram(self.df["tof_corr"][(self.df["is_muon"]+self.df["is_pion"])==1], bins = bins_tof)
+
+        try:
+            popt_mu_and_pi, pcov = fit_gaussian(h_mu_and_pi, bin_centers)
+        except: 
+            popt_mu_and_pi  = [0,0,0]
         
         try:
             popt_mu, pcov = fit_gaussian(h_mu, bin_centers)
@@ -3441,11 +3450,16 @@ class BeamAnalysis:
         
         #plot the distributions
         ax.hist(self.df["tof_corr"][self.df["is_electron"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['es']}: tof = {popt[1]+t0:.2f} "+ r"$\pm$"+ f" {popt[2]:.2f} ns")
-        ax.hist(self.df["tof_corr"][self.df["is_muon"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['mus']}: tof = {popt_mu[1]:.2f} "+ r"$\pm$"+ f" {popt_mu[2]:.2f} ns")
-        #lbl['pis'] = "Muons and pions"
-        
-        ax.hist(self.df["tof_corr"][self.df["is_tighter_pion"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['pis']}: tof = {popt_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_pi[2]:.2f} ns")
 
+        if abs(self.run_momentum) < 800:
+                    ax.hist(self.df["tof_corr"][self.df["is_muon"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['mus']}: tof = {popt_mu[1]:.2f} "+ r"$\pm$"+ f" {popt_mu[2]:.2f} ns")
+                    #lbl['pis'] = "Muons and pions"
+                    
+                    ax.hist(self.df["tof_corr"][self.df["is_tighter_pion"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['pis']}: tof = {popt_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_pi[2]:.2f} ns")
+                
+        else:
+            ax.hist(self.df["tof_corr"][(self.df["is_muon"]+self.df["is_pion"])==1], bins = bins_tof, histtype = "step", label = f"Muons and pions: tof = {popt_mu_and_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_mu_and_pi[2]:.2f} ns")
+        
         if there_is_proton:
             ax.hist(self.df["tof_corr"][self.df["is_proton"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['ps']}: tof = {popt_p[1]:.2f} "+ r"$\pm$"+ f" {popt_p[2]:.2f} ns")
         else:
@@ -3512,10 +3526,10 @@ class BeamAnalysis:
         #add the proton, deuteron and deuterium cut lines as shaded areas:
         if abs(self.run_momentum) > 350:
             try:
-                ax.axvline(x=self.proton_tof_cut+t0, color='green', linestyle='--', linewidth=2, label=f'{lbl["p"]} cut: {self.proton_tof_cut+t0:.2f} ns')
-                ax.axvline(x=self.helium3_tof_cut+t0, color='purple', linestyle='--', linewidth=2, label=f'{lbl["He3"]} cut: {self.helium3_tof_cut+t0:.2f} ns')
-                ax.axvline(x=self.deuteron_tof_cut+t0, color='red', linestyle='--', linewidth=2, label=f'{lbl["D"]} cut: {self.deuteron_tof_cut+t0:.2f} ns')
-                ax.axvline(x=self.triton_tof_cut+t0, color='brown', linestyle='--', linewidth=2, label=f'{lbl["T"]} cut: {self.triton_tof_cut+t0:.2f} ns')
+                ax.axvline(x=self.proton_tof_cut+t0, color='green', linestyle='--', linewidth=2, label=f'{lbl["p"]} cut line: {self.proton_tof_cut+t0:.2f} ns')
+                ax.axvline(x=self.helium3_tof_cut+t0, color='purple', linestyle='--', linewidth=2, label=f'{lbl["He3"]} cut line: {self.helium3_tof_cut+t0:.2f} ns')
+                ax.axvline(x=self.deuteron_tof_cut+t0, color='red', linestyle='--', linewidth=2, label=f'{lbl["D"]} cut line: {self.deuteron_tof_cut+t0:.2f} ns')
+                ax.axvline(x=self.triton_tof_cut+t0, color='brown', linestyle='--', linewidth=2, label=f'{lbl["T"]} cut line: {self.triton_tof_cut+t0:.2f} ns')
             except:
                 print("TOF cuts for heavier particles not defined or nans, not plotting them")
 
@@ -3525,15 +3539,17 @@ class BeamAnalysis:
         ax.grid()
         ax.set_yscale("log")
         ax.set_ylim(0.5, 5e5)
-        ax.set_title(f"Run {self.run_number} T0-T1 TOF ({self.run_momentum} MeV/c) \n{self.jaw_setting}", fontsize = 20)
+        # ax.set_title(f"Run {self.run_number} T0-T1 TOF ({self.run_momentum} MeV/c) \n{self.jaw_setting}", fontsize = 20)
         self.pdf_global.savefig(fig)
+
         
         
-        if there_is_proton:
-            ax.set_xlim(None, popt_p[1] * 1.2)
+        # if there_is_proton:
+        #     ax.set_xlim(None, popt_p[1] * 1.2)
             
-        if sum(self.df["is_deuteron"])>20:
-            ax.set_xlim(None, popt_D[1] * 1.2)
+        # if sum(self.df["is_deuteron"])>20:
+        #     ax.set_xlim(None, popt_D[1] * 1.2)
+        ax.set_xlim(times_of_flight_min[0], times_of_flight_max[0])
             
         self.pdf_global.savefig(fig)
         

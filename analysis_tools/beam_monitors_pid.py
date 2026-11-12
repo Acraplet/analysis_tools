@@ -2913,9 +2913,10 @@ class BeamAnalysis:
 
                 
 
-                # print(f"{particle}: starting momentum {initial_momentum_th}, final momentum {final_momentum_th}")
+                print(f"Momentum estimation: {particle}: starting momentum {initial_momentum_th}, final momentum {final_momentum_th}")
 
                 fig, ax = plt.subplots(figsize=(8, 6))
+                
 
                 ax.plot(
                     initial_momentum_th,

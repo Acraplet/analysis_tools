@@ -1170,8 +1170,11 @@ class BeamAnalysis:
     def tag_electrons_ACT02(self, tightening_factor = 0):
         '''Tagging the electrons based on the charge deposited in the upstream ACTs, add an additional scale factor to tighten the cut some more '''
         bins = np.linspace(0, 40, 200)
-        fig, ax = plt.subplots(figsize = (8, 6))    
-        h, _, _ = ax.hist(self.df["act_eveto"][self.df["tof"] < self.proton_tof_cut], bins = bins, histtype = "step", label = f"Pions, muons and electrons (TOF < {self.proton_tof_cut:.1f} ns)")
+        fig, ax = plt.subplots(figsize = (8, 6))   
+        if self.run_momentum > 0:
+            h, _, _ = ax.hist(self.df["act_eveto"][self.df["tof"] < self.proton_tof_cut], bins = bins, histtype = "step", label = f"Pions, muons and positrons (TOF < {self.proton_tof_cut:.1f} ns)")
+        else: 
+            h, _, _ = ax.hist(self.df["act_eveto"][self.df["tof"] < self.proton_tof_cut], bins = bins, histtype = "step", label = f"Pions, muons and electrons (TOF < {self.proton_tof_cut:.1f} ns)")
         
 
         #automatically find the middle of the least populated bin within 4 and 15 PE
@@ -2887,7 +2890,7 @@ class BeamAnalysis:
 
                 if particle == "Muons" or particle == "Pions":
                     if not self.is_kaon_run:
-                        momentum_guess = np.linspace(100, 2000, 56)
+                        momentum_guess = np.linspace(100, 500, 56)
                     else:
                         momentum_guess = np.linspace(300, 2000, 56)
 
@@ -2918,16 +2921,14 @@ class BeamAnalysis:
                     initial_momentum_th,
                     T0T1_TOF_th,
                     color="g",
-                    marker="+",
-                    label=f"Predicted T0T1 TOF"
+                    label=f"Calculated T0T1 TOF"
                 )
 
                 ax.plot(
                     initial_momentum_th,
                     T0T4_TOF_th,
                     color="b",
-                    marker="x",
-                    label=f"Predicted T0T4 TOF"
+                    label=f"Calculated T0T4 TOF"
                 )
 
                 ax.axhline(
@@ -3021,8 +3022,8 @@ class BeamAnalysis:
                     color="green",
                     linestyle="-.",
                     label=
-                        f"T0T1 TOF-est. momentum\n"
-                        f"Initial: "
+                        f"T0T1 TOF-estimated\n"
+                        f"momentum: "
                         rf"${extrapolated_mean_mom:.1f}^{{+{extrapolated_err_mom_plus:.1f}}}_{{-{extrapolated_err_mom_minus:.1f}}}$ MeV/c"
                         #"\n"
                         # f"Final: "
@@ -3034,8 +3035,8 @@ class BeamAnalysis:
                     color="blue",
                     linestyle="-.",
                     label=
-                        f"T0T4 TOF-est. momentum\n"
-                        f"Initial: "
+                        f"T0T4 TOF-estimated\n"
+                        f"momentum: "
                         rf"${extrapolated_mean_mom_t0t4:.1f}^{{+{extrapolated_err_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_mom_t0t4_minus:.1f}}}$ MeV/c"
                         # "\n"
                         # f"Final: "
@@ -3049,12 +3050,12 @@ class BeamAnalysis:
                     color="green",
                     linestyle="-.",
                     label=
-                        f"T0T1 TOF-est. momentum\n"
-                        f"Initial: "
+                        f"T0T1 TOF-estimated\n"
+                        f"momentum: "
                         rf"${extrapolated_mean_mom:.1f}^{{+{extrapolated_err_mom_plus:.1f}}}_{{-{extrapolated_err_mom_minus:.1f}}}$ MeV/c"
-                        "\n"
-                        f"Final: "
-                        rf"${extrapolated_mean_final_mom:.1f}^{{+{extrapolated_err_final_mom_plus:.1f}}}_{{-{extrapolated_err_final_mom_minus:.1f}}}$ MeV/c"
+                        # "\n"
+                        # f"Final: "
+                        # rf"${extrapolated_mean_final_mom:.1f}^{{+{extrapolated_err_final_mom_plus:.1f}}}_{{-{extrapolated_err_final_mom_minus:.1f}}}$ MeV/c"
                     )
 
                     ax.axvline(
@@ -3062,12 +3063,12 @@ class BeamAnalysis:
                     color="blue",
                     linestyle="-.",
                     label=
-                        f"T0T4 TOF-est. momentum\n"
-                        f"Initial: "
+                        f"T0T4 TOF-estimated\n"
+                        f"momentum: "
                         rf"${extrapolated_mean_mom_t0t4:.1f}^{{+{extrapolated_err_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_mom_t0t4_minus:.1f}}}$ MeV/c"
-                        "\n"
-                        f"Final: "
-                        rf"${extrapolated_mean_final_mom_t0t4:.1f}^{{+{extrapolated_err_final_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_final_mom_t0t4_minus:.1f}}}$ MeV/c"
+                        # "\n"
+                        # f"Final: "
+                        # rf"${extrapolated_mean_final_mom_t0t4:.1f}^{{+{extrapolated_err_final_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_final_mom_t0t4_minus:.1f}}}$ MeV/c"
                     )
 
 
@@ -3089,7 +3090,7 @@ class BeamAnalysis:
                 )
 
                 ax.set_ylabel("TOF (ns)", fontsize=18)
-                ax.set_xlabel("Initial momentum (MeV/c)", fontsize=18)
+                ax.set_xlabel("Momentum at T09 beampipe exit (MeV/c)", fontsize=18)
 
                 ax.legend(fontsize=12)
 
@@ -4685,6 +4686,9 @@ class BeamAnalysis:
 
         print(f"Mean number of electrons per 10^10 POT: {sum(number_e_per_spill)/sum(n_pot_per_trigger):.2f}")
         plt.close()
+        print("Total number of POT in run: ", sum(n_pot_per_trigger), "x 10^10")
+        
+        print("run ", self.run_number, " Average number of POT per spill: ", sum(n_pot_per_trigger)/len(n_pot_per_trigger), "x 10^10")
 
         #for each spill also record the number of POT in total so we can output it with the rest of the beam analysis data 
         self.df["n_pot_per_spill"] = 0.0

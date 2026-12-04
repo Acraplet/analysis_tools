@@ -833,7 +833,7 @@ class BeamAnalysis:
                     tof_t0t4 = t4 - t0
                     tof_t4t1 = t1 - t4
                     tof_t4t5 = (
-                        t5_earliest_time - t1
+                        t5_earliest_time - t4
                         if t5_earliest_time is not None
                         else None
                     )

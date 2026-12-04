@@ -1220,10 +1220,10 @@ class BeamAnalysis:
         plt.close()
         
         #make sure that the particle is not already a slow travelling particle, proton or deuterium
-        if abs(self.run_momentum) > 350:
-            self.df["is_electron"] = np.where(self.df["act_eveto"]>self.eveto_cut, (self.df["tof"]<self.proton_tof_cut), False)
-        else:
-            self.df["is_electron"] = (self.df["act_eveto"]>self.eveto_cut)
+        # if abs(self.run_momentum) > 350:
+        self.df["is_electron"] = np.where(self.df["act_eveto"]>self.eveto_cut, (self.df["tof"]<self.proton_tof_cut), False)
+        # else:
+        #     self.df["is_electron"] = (self.df["act_eveto"]>self.eveto_cut)
                                                
         n_electrons = sum(self.df["is_electron"])
         n_triggers = len(self.df["act_eveto"])
@@ -1891,7 +1891,11 @@ class BeamAnalysis:
             x_min = 1.5
             
             if abs(self.run_momentum) > 700: 
-                x_max = 10
+                if self.is_kaon_run==False:
+                    x_max = 10
+                else:
+                    #if it is a kaon run the downstream ACT is 1.006 can make up to 20+ PE 
+                    x_max = 20
                 
             elif abs(self.run_momentum) > 400 and abs(self.run_momentum) < 480:
                 x_max = 30
@@ -1924,14 +1928,20 @@ class BeamAnalysis:
 
        
         self.plot_ACT35_left_vs_right(self.act35_cut_pi_mu)
-        
-        # if self.is_beam_paper_analysis == False: # tightend electron veto cut
-        if abs(self.run_momentum) > 300:
+
+        if self.is_kaon_run == False:
+            # if self.is_beam_paper_analysis == False: # tightend electron veto cut
+            # if abs(self.run_momentum) > 300:
+            # we have a proton TOF in all cases now 
             self.df["is_muon"] = (~self.df["is_electron"]) & (self.df["tof"] < self.proton_tof_cut) & (self.df["act_tagger"]>self.act35_cut_pi_mu)
             self.df["is_pion"] = (~self.df["is_electron"]) & (self.df["tof"] < self.proton_tof_cut) & (self.df["act_tagger"]<=self.act35_cut_pi_mu)
+            # else:
+            #     self.df["is_muon"] = (~self.df["is_electron"]) & (self.df["act_tagger"]>self.act35_cut_pi_mu)
+            #     self.df["is_pion"] = (~self.df["is_electron"]) & (self.df["act_tagger"]<=self.act35_cut_pi_mu)
         else:
-            self.df["is_muon"] = (~self.df["is_electron"]) & (self.df["act_tagger"]>self.act35_cut_pi_mu)
-            self.df["is_pion"] = (~self.df["is_electron"]) & (self.df["act_tagger"]<=self.act35_cut_pi_mu)
+            #in Kaon runs we have only "muons" that can be seen no pions
+            self.df["is_muon"] = (~self.df["is_electron"]) & (self.df["tof"] < self.proton_tof_cut) & (self.df["act_tagger"]>self.act35_cut_pi_mu)
+            self.df["is_pion"] = False
                 
         # else:
         #     #optionally for the beam paper analysis we can tighten further the eveto cut to have a purer muon and pion sample, this is for momentum studies at higher momentum, not necessary for most analyses
@@ -2320,15 +2330,19 @@ class BeamAnalysis:
                 #clamped to the table ends rather than extrapolating a wrong segment)
                 stoppingPower = np.interp(ke_gev, g4_ke_gev, g4_stpw)
 
-                if verbose:
-                    print(f"Particle type: {particle_name}")
-                    print(f"Step {step+1}/{n_step}, particle kinetic energy: {particle_kinetic_energy:.2f} MeV, stopping power: {stoppingPower * factor:.4f} MeV/mm, delta_L: {delta_L:.4f} m, delta_t: {delta_t:.4f} ns")
+                
 
 
                 #now modify the momentum
                 particle_kinetic_energy -= stoppingPower * factor * delta_L * 1e3
 
                 momentum[i] = np.sqrt((particle_kinetic_energy + masses[particle_name])**2 - masses[particle_name]**2)
+            
+            if verbose:
+                print(f"Particle type: {particle_name}")
+                print(f"Step {step+1}/{n_step}, particle momentum: {momentum} MeV")
+                # print(f", stopping power (highest momentum): {float(stoppingPower):.4f} MeV/mm,")
+                print(f"total length: {total_length:.4f} m, total_tof: {total_tof} ns")
 
         return momentum, total_tof, total_length
     
@@ -2491,8 +2505,12 @@ class BeamAnalysis:
             else:
                 steps = 10
 
+            # print(f"\n Layer {layer_name}\n")
 
-            live_momentum, total_tof, total_length = self.return_losses(int(steps/2), array_layers_thickness[l]/2, particle_for_propagation, live_momentum, total_tof, total_length, reference_tables[array_layers_material[l]], verbose = False)
+            if particle_for_propagation == "Protons":
+                live_momentum, total_tof, total_length = self.return_losses(int(steps/2), array_layers_thickness[l]/2, particle_for_propagation, live_momentum, total_tof, total_length, reference_tables[array_layers_material[l]], verbose = False)
+            else:
+                live_momentum, total_tof, total_length = self.return_losses(int(steps/2), array_layers_thickness[l]/2, particle_for_propagation, live_momentum, total_tof, total_length, reference_tables[array_layers_material[l]], verbose = False)
 
             #just starting crossing each of the scintillators we are saving the travel time so we can make the differences afterwards
             if layer_name == "T0_scintillator":
@@ -2515,16 +2533,20 @@ class BeamAnalysis:
         T0T4_theoretical_TOF = T4_time-T0_time
         T4T1_theoretical_TOF = T1_time-T4_time
 
-        #make a mask to only include non-nan values in the live momentum (i.e. at the WCTE entrance)
-        mask = ~np.isnan(live_momentum)
+        if particle_for_propagation != "Protons" or abs(self.run_momentum) > 500:
+            #low momentum protons  end up being absorbed in T5 which causes the momentum estimation not to work out 
+            # sicne we only use high momentum proton it shouldn't matter too much to accept those entries (validations ongoing)
 
-        #If all the len momentum are nan then just output that (needed for the proton and helium3 cuts)
-        if sum(mask) != 0:
-            initial_momentum_guess = initial_momentum_guess[mask]
-            live_momentum = live_momentum[mask]
-            T0T1_theoretical_TOF = T0T1_theoretical_TOF[mask]
-            T0T4_theoretical_TOF = T0T4_theoretical_TOF[mask]
-            T4T1_theoretical_TOF = T4T1_theoretical_TOF[mask]
+            #make a mask to only include non-nan values in the live momentum (i.e. at the WCTE entrance)
+            mask = ~np.isnan(live_momentum)
+
+            #If all the len momentum are nan then just output that (needed for the proton and helium3 cuts)
+            if sum(mask) != 0:
+                initial_momentum_guess = initial_momentum_guess[mask]
+                live_momentum = live_momentum[mask]
+                T0T1_theoretical_TOF = T0T1_theoretical_TOF[mask]
+                T0T4_theoretical_TOF = T0T4_theoretical_TOF[mask]
+                T4T1_theoretical_TOF = T4T1_theoretical_TOF[mask]
 
         return initial_momentum_guess, live_momentum, T0T1_theoretical_TOF, T0T4_theoretical_TOF, T4T1_theoretical_TOF
 
@@ -3277,6 +3299,10 @@ class BeamAnalysis:
     
         self.df_all.loc[unphysical_tof, "evt_quality_bitmask"] |= 1 << 6  # Set the last bit to indicate unphysical TOF
         # print(self.df_all["evt_quality_bitmask"][unphysical_tof])
+
+        # remove unphysical-TOF triggers from the accepted sample, so that
+        # output_to_root does not overwrite their bit 6 and they are not counted
+        self.df = self.df.drop(self.df.index[self.df["tof_corr"] < 10]).copy()
         
 
         #there adding the corrected T4 T0 TOF
@@ -3451,7 +3477,10 @@ class BeamAnalysis:
         fig, ax = plt.subplots(figsize = (8, 6))
         
         #plot the distributions
-        ax.hist(self.df["tof_corr"][self.df["is_electron"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['es']}: tof = {popt[1]+t0:.2f} "+ r"$\pm$"+ f" {popt[2]:.2f} ns")
+        if self.is_kaon_run == False:
+            ax.hist(self.df["tof_corr"][self.df["is_electron"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['es']}: tof = {popt[1]+t0:.2f} "+ r"$\pm$"+ f" {popt[2]:.2f} ns")
+        if self.is_kaon_run == True:
+            ax.hist(self.df["tof_corr"][self.df["is_electron"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['es']}, muons and pions: tof = {popt[1]+t0:.2f} "+ r"$\pm$"+ f" {popt[2]:.2f} ns")
 
         if abs(self.run_momentum) < 800:
                     ax.hist(self.df["tof_corr"][self.df["is_muon"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['mus']}: tof = {popt_mu[1]:.2f} "+ r"$\pm$"+ f" {popt_mu[2]:.2f} ns")
@@ -3460,7 +3489,11 @@ class BeamAnalysis:
                     ax.hist(self.df["tof_corr"][self.df["is_tighter_pion"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['pis']}: tof = {popt_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_pi[2]:.2f} ns")
                 
         else:
-            ax.hist(self.df["tof_corr"][(self.df["is_muon"]+self.df["is_pion"])==1], bins = bins_tof, histtype = "step", label = f"Muons and pions: tof = {popt_mu_and_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_mu_and_pi[2]:.2f} ns")
+            if self.is_kaon_run == False:
+                ax.hist(self.df["tof_corr"][(self.df["is_muon"]+self.df["is_pion"])==1], bins = bins_tof, histtype = "step", label = f"Muons and pions: tof = {popt_mu_and_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_mu_and_pi[2]:.2f} ns")
+            else:
+                ax.hist(self.df["tof_corr"][(self.df["is_muon"])==1], bins = bins_tof, histtype = "step", label = f"Kaons: tof = {popt_mu_and_pi[1]:.2f} "+ r"$\pm$"+ f" {popt_mu_and_pi[2]:.2f} ns")
+
         
         if there_is_proton:
             ax.hist(self.df["tof_corr"][self.df["is_proton"]==1], bins = bins_tof, histtype = "step", label = f"{lbl['ps']}: tof = {popt_p[1]:.2f} "+ r"$\pm$"+ f" {popt_p[2]:.2f} ns")
@@ -3513,9 +3546,13 @@ class BeamAnalysis:
         #plot the fits, for visual inspection
         
         ax.plot(bins_tof, gaussian(bins_tof, popt[0], popt[1]+t0, popt[2]), "--", color = "k")
-        
-        for p in [popt_mu, popt_pi]:
-            ax.plot(bins_tof, gaussian(bins_tof, p[0], p[1], p[2]), "--", color = "k")
+
+        #obnly plot the TOF of muons and pions individually if they are separated
+        if abs(self.run_momentum) < 800:
+            for p in [popt_mu, popt_pi]:
+                ax.plot(bins_tof, gaussian(bins_tof, p[0], p[1], p[2]), "--", color = "k")
+        elif self.is_kaon_run:
+            ax.plot(bins_tof, gaussian(bins_tof, popt_mu[0], popt_mu[1], popt_mu[2]), "--", color = "k")
         
         
         if there_is_proton:
@@ -4144,7 +4181,7 @@ class BeamAnalysis:
         for col in self.df.columns:
             if self.is_beam_paper_analysis == False:
                 if col in ["is_muon", "is_electron", "is_pion", "is_proton",
-                        "is_deuteron", "is_helium3", "is_triton", "is_tighter_muon", "is_tighter_pion"
+                        "is_deuteron", "is_helium3", "is_triton", "is_tighter_muon", "is_tighter_pion",
                         "final_momentum", "final_momentum_error",
                         "initial_momentum", "initial_momentum_error"]:
                     continue

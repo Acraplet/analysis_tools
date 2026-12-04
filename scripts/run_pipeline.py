@@ -158,8 +158,8 @@ if __name__ == "__main__":
         if beam_analysis_type == "kaon_run":
             beam_cmd.append("--is_kaon_run")
         # Runs which separate e/mu/pi with TOF instead of the ACTs
-        # (same options as in run_many_runs_no_requirements.sh)
-        emupi_tof_runs_list = [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1569, 1570, 1571, 1582, 1586]
+        # (low momentum only: TOF cannot separate e/mu/pi in runs 1569-1571, 1400-1500 MeV/c)
+        emupi_tof_runs_list = [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1582, 1586]
         if int(args.run_number) in emupi_tof_runs_list:
             beam_cmd.extend(["--use_emupi_TOF_separation", "--no_acts"])
         print(f"[BEAM ANALYSIS] Command: {' '.join(beam_cmd)}", flush=True)

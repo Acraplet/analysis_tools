@@ -2912,7 +2912,7 @@ class BeamAnalysis:
 
                 if particle == "Muons" or particle == "Pions":
                     if not self.is_kaon_run:
-                        momentum_guess = np.linspace(100, 500, 56)
+                        momentum_guess = np.linspace(100, 2000, 261) #steps of ~7.3 MeV/c
                     else:
                         momentum_guess = np.linspace(300, 2000, 56)
 

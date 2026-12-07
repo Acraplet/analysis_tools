@@ -408,7 +408,7 @@ class SelectionMonitor:
             parts.append(f"n(act_tagger) = {float(self._run_info['n_tagger']):.3f}")
         return "   |   ".join(parts)
 
-    def show(self):
+    def show(self, save_path=None):
         n = len(self._variables)
         if n == 0:
             return
@@ -474,6 +474,8 @@ class SelectionMonitor:
             fig.tight_layout(rect=[0, 0, 1, 0.93])
         else:
             fig.tight_layout()
+        if save_path is not None:
+            fig.savefig(save_path)
         if _IPYTHON_AVAILABLE:
             _ipython_clear_output(wait=True)
         plt.show()

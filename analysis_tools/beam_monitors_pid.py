@@ -26,10 +26,26 @@ import os, shutil, subprocess, time, hashlib
 
 from collections import defaultdict
 
+import itertools
+
 import sys
 # sys.path.append("/eos/user/a/acraplet/analysis_tools/")
 #the module for reading the yaml file with the detector distances and dimensions - from Bruno
 from .read_beam_detector_distances import DetectorDB as db
+
+_TOF_PAIR_COLORS = {
+    "T0T1": "#0072B2",  # blue
+    "T0T4": "#E69F00",  # orange
+}
+_PARTICLE_PAIR_PALETTE = [
+    "#0072B2",  # blue
+    "#E69F00",  # orange
+    "#009E73",  # green
+    "#D55E00",  # vermillion
+    "#CC79A7",  # pink
+    "#56B4E9",  # sky blue
+]
+
 
 #Helper functions for file reading, written by Sahar
 def stage_local(src_eos_path: str, min_free_gb=20, min_bytes=1_000_000) -> str:
@@ -2551,6 +2567,9 @@ class BeamAnalysis:
         return initial_momentum_guess, live_momentum, T0T1_theoretical_TOF, T0T4_theoretical_TOF, T4T1_theoretical_TOF
 
 
+    
+
+
     def find_momentum(self, initial_momentum, theoretical_tof, measured_tof, err_measured_tof, particle, give_both_bounds = False):
         """
         Solve TOF(p) - measured_tof = 0
@@ -3162,6 +3181,414 @@ class BeamAnalysis:
                 self.particle_mom_final_mean_t0t4_err_plus[particles_tof_names[particle]] = extrapolated_err_final_mom_t0t4_plus
 
         print("Initial momentum reconstructed: ", self.particle_mom_mean)        
+
+
+    def investigate_momentum_mismatch(self):   
+        particles_tof_names = {
+            "Muons": "muon",
+            "Pions": "pion",
+            "Protons": "proton",
+            "Deuteron": "deuteron",
+            "Helium3": "helium3",
+            "Triton": "triton",
+        }
+
+        rows_TOF_checks = []   # one dict per (particle, TOF pair, frac_biais), turned into a DataFrame at the end
+
+        #Make the TOF error a constant fraction of the sigma so the electron TOF uncertainty is 0.05ns (it should be the smallest)
+        factor_uncertainty = min(0.05/self.particle_tof_std["electron"], 1)
+
+        factor_uncertainty_t0t4 = min(0.05/self.particle_tof_t0t4_std["electron"], 1)
+
+        if self.run_momentum > 0:
+            list_particles = ["Muons", "Pions", "Protons", "Deuteron", "Helium3", "Triton"]
+        else:
+            list_particles = ["Muons", "Pions", "Protons"]
+
+
+       
+        for particle in list_particles:
+    
+            if self.is_kaon_run and particle == "Muons":
+                print("This is a kaon run, using the kaon mass for the momentum extrapolation of the 'Muons' selection")
+                particle_for_title = "Kaons"
+            else:
+                particle_for_title = particle
+
+            if particle == "Muons" or particle == "Pions":
+                if not self.is_kaon_run:
+                    momentum_guess = np.linspace(100, 2000, 261) #steps of ~7.3 MeV/c
+                else:
+                    momentum_guess = np.linspace(300, 2000, 56)
+
+            elif particle == "Protons":
+                momentum_guess = np.linspace(400, 2200, 66)
+
+            elif particle == "Deuteron":
+                momentum_guess = np.linspace(650, 2200, 66)
+
+            elif particle == "Helium3":
+                momentum_guess = np.linspace(1200, 4300, 66)
+
+            elif particle == "Triton":
+                momentum_guess = np.linspace(800, 3000, 66)
+                
+
+            initial_momentum_th, final_momentum_th, T0T1_TOF_th, T0T4_TOF_th, T4T1_TOF_th = \
+                                    self.give_theoretical_TOF(particle, momentum_guess)
+    
+            # Include 1.0 exactly so the uncorrected TOF is part of the scan
+            frac_biais_scan = np.sort(np.append(np.linspace(0.975, 1.025, 50), 1.0))
+            for ns_fractional_bais in frac_biais_scan:
+                measured_tof_mean = self.particle_tof_mean[particles_tof_names[particle]] * ns_fractional_bais
+                
+                measured_tof_error = factor_uncertainty * self.particle_tof_std[particles_tof_names[particle]] * ns_fractional_bais
+    
+                measured_tof_t0t4_mean = self.particle_tof_t0t4_mean[particles_tof_names[particle]] * ns_fractional_bais
+
+                measured_tof_t0t4_error = factor_uncertainty_t0t4 * self.particle_tof_t0t4_std[particles_tof_names[particle]] * ns_fractional_bais
+                    
+    
+                # --- T0T1 initial momentum ---
+                extrapolated_mean_mom, extrapolated_err_mom_minus, extrapolated_err_mom_plus = \
+                    self.find_momentum(
+                        initial_momentum_th,
+                        T0T1_TOF_th,
+                        measured_tof_mean,
+                        measured_tof_error,particle,
+                        True
+                    )
+                
+                # --- T0T1 final momentum ---
+                extrapolated_mean_final_mom, extrapolated_err_final_mom_minus, extrapolated_err_final_mom_plus = \
+                    self.find_momentum(
+                        final_momentum_th,
+                        T0T1_TOF_th,
+                        measured_tof_mean,
+                        measured_tof_error,particle,
+                        True
+                    )
+
+
+                # --- T0T4 initial momentum ---
+                
+                extrapolated_mean_mom_t0t4, extrapolated_err_mom_t0t4_minus, extrapolated_err_mom_t0t4_plus = \
+                    self.find_momentum(
+                        initial_momentum_th,
+                        T0T4_TOF_th,
+                        measured_tof_t0t4_mean,
+                        measured_tof_t0t4_error,particle,
+                        True
+                    )
+
+
+                # --- T0T4 final momentum ---
+                extrapolated_mean_final_mom_t0t4, extrapolated_err_final_mom_t0t4_minus, extrapolated_err_final_mom_t0t4_plus = \
+                    self.find_momentum(
+                        final_momentum_th,
+                        T0T4_TOF_th,
+                        measured_tof_t0t4_mean,
+                        measured_tof_t0t4_error,particle,
+                        True
+                    )
+                
+                if np.isnan(extrapolated_mean_mom) or np.isnan(extrapolated_mean_final_mom):
+                    raise Exception(
+                        f"We could not extrapolate the momentum for {particle} "
+                        f"from the T0T1 TOF"
+                    )
+
+
+                # float() makes sure every column is numeric: a value that is not a number fails here, not in the plots
+                p0 = abs(self.run_momentum)
+                for tof_pair, tof, mom, err_minus, err_plus in [
+                    ("T0T1", measured_tof_mean, extrapolated_mean_mom, extrapolated_err_mom_minus, extrapolated_err_mom_plus),
+                    ("T0T4", measured_tof_t0t4_mean, extrapolated_mean_mom_t0t4, extrapolated_err_mom_t0t4_minus, extrapolated_err_mom_t0t4_plus),
+                ]:
+                    rows_TOF_checks.append({"TOF_pair": tof_pair, "particle": particle,
+                                            "frac_biais": float(ns_fractional_bais), "TOF": float(tof),
+                                            "momentum": float(mom), "mom_err_minus": float(err_minus),
+                                            "mom_err_plus": float(err_plus), "offset_nominal": (float(mom) - p0) / p0})
+
+        df_TOF_checks = pd.DataFrame(rows_TOF_checks)
+        print(f"Run {self.run_number}, momentum: {self.run_momentum} MeV/c", df_TOF_checks)
+
+        return df_TOF_checks
+
+
+    def plot_momentum_mismatch(self, 
+            df_TOF_checks,
+            run_momentum=None,
+            run_label=None,
+            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum/",
+        ):
+            """
+            Make two diagnostic figures from a TOF-pair momentum-reconstruction scan.
+    
+            Parameters
+            ----------
+            df_TOF_checks : pandas.DataFrame
+                Must contain columns: TOF_pair, particle, frac_biais, TOF,
+                momentum, offset_nominal.
+            run_momentum : float, optional
+                Nominal (magnitude) momentum for this run, e.g. self.run_momentum.
+                If omitted, it is inferred from momentum / (1 + offset_nominal).
+            run_label : str, optional
+                Used in figure titles (e.g. "Run 1681, -320 MeV/c").
+            save_path : str
+                Path prefix (no extension needed) for the saved figures. Two files
+                are written: "<save_path>_per_particle.png" and
+                "<save_path>_per_tof_pair.png".
+    
+            Returns
+            -------
+            (fig1, fig2) : the two matplotlib Figure objects.
+            """
+    
+            df = df_TOF_checks.copy()
+
+            y_lim = 0.1
+    
+            
+            run_momentum = abs(self.run_momentum)
+    
+            particles = sorted(df["particle"].unique())
+            tof_pairs = [tp for tp in ["T0T1", "T0T4"] if tp in df["TOF_pair"].unique()]
+    
+            title_suffix = f" ({run_label})" if run_label else ""
+    
+            # ------------------------------------------------------------------
+            # Figure 1: one panel per particle.
+            #   x = frac_biais
+            #   y = offset_nominal, for T0T1 and T0T4
+            #   star = point closest to 0 for each TOF_pair
+            #   dashed line = (momentum_T0T1 - momentum_T0T4) / run_momentum
+            # ------------------------------------------------------------------
+            n = len(particles)
+            fig1, axes1 = plt.subplots(1, n, figsize=(6 * n, 5), sharey=False, squeeze=False)
+            axes1 = axes1[0]
+    
+            for i, particle in enumerate(particles):
+                ax = axes1[i]
+
+                # Secondary Y-axis (Right)
+                ax2 = ax.twinx()
+                
+
+                subset = df[df["particle"] == particle]
+    
+                for tof_pair in tof_pairs:
+                    color = _TOF_PAIR_COLORS.get(tof_pair, "#444444")
+                    d = subset[subset["TOF_pair"] == tof_pair].sort_values("frac_biais")
+                    if d.empty:
+                        continue
+    
+                    ax.plot(
+                        np.array(d["frac_biais"]), np.array(d["offset_nominal"]),
+                        marker="o", markersize=5, linewidth=1.5,
+                        color=color, label=tof_pair,
+                    )
+
+                    ax.fill_between(np.array(d["frac_biais"]), np.array(d["offset_nominal"]-d["mom_err_minus"]/run_momentum), y2=np.array(d["offset_nominal"]+d["mom_err_plus"]/run_momentum), where=None, interpolate=False, step=None, color=color, alpha = 0.4)
+
+                    ax2.plot(
+                        np.array(d["frac_biais"]), np.array(d["offset_nominal"] * abs(self.run_momentum)),
+                        marker="o", markersize=5, linewidth=1.5,
+                        color=color
+                    )
+                    
+    
+                    # Star at the point closest to zero offset.
+                    best_idx = d["offset_nominal"].abs().idxmin()
+                    best_row = d.loc[best_idx]
+                    # ax.scatter(
+                    #     np.array(best_row["frac_biais"]), np.array(best_row["offset_nominal"]),
+                    #     marker="*", s=300, color=color,
+                    #     edgecolor="black", linewidth=0.8, zorder=5, label = f"{tof_pair} best agreement: {best_row['frac_biais']:.3f}"
+                    # )
+
+                    ax.errorbar(
+                        np.array(best_row["frac_biais"]), np.array(best_row["offset_nominal"]),
+                        yerr=np.array((best_row["mom_err_minus"]+best_row["mom_err_plus"])/(2*run_momentum)),
+                        marker="*", markersize = 20, color=color,
+                        linewidth=0.8, zorder=5, label = f"{tof_pair} best agreement: {best_row['frac_biais']:.3f}",
+                        elinewidth=1.5,  # Error bar line thickness
+                        capsize=4,  # Horizontal cap length at the ends
+                    )
+    
+                # Difference between T0T1 and T0T4 momentum estimates, normalized.
+                d1 = subset[subset["TOF_pair"] == "T0T1"].set_index("frac_biais")["momentum"]
+                d4 = subset[subset["TOF_pair"] == "T0T4"].set_index("frac_biais")["momentum"]
+                common = d1.index.intersection(d4.index).sort_values()
+    
+                if len(common) > 0:
+                    diff_frac = (d1.loc[common] - d4.loc[common]) / run_momentum
+                    best_frac_biais = diff_frac.abs().idxmin()
+    
+                    ax.plot(
+                        np.array(common), np.array(diff_frac.loc[common]),
+                        linestyle="--", color="#555555", linewidth=1.3,
+                        label=f"(T0T1$-$T0T4)/p$_0$ — best agreement at "
+                            f"frac_biais={best_frac_biais:.3f}",
+                    )
+
+                    ax2.plot(
+                        np.array(common), np.array(diff_frac.loc[common] * run_momentum),
+                        linestyle="--", color="#555555", linewidth=1.3,
+                       
+                    )
+
+                ax.axhline(0, color="black", linewidth=0.7, alpha=0.5)
+                ax.set_xlabel("Fractional bias applied (frac_biais)")
+
+                ax.set_ylim(-y_lim, y_lim)
+                ax2.set_ylim(-y_lim * run_momentum, y_lim * run_momentum)
+                
+      
+                ax.set_ylabel("Rel. offset to nominal momentum\n(momentum $-$ p$_0$) / p$_0$")
+                ax2.set_ylabel("Abs. offset to nominal momentum(MeV/c)")
+
+
+                ax.set_title(particle +f"Run {self.run_number} ({self.run_momentum} MeV/c)")
+                ax.legend(fontsize=8, loc="best")
+    
+            fig1.suptitle(f"Run {self.run_number} ({self.run_momentum} MeV/c)")
+            fig1.tight_layout()
+    
+            # ------------------------------------------------------------------
+            # Figure 2: one panel per TOF_pair.
+            #   x = frac_biais
+            #   y = (momentum_particle_i - momentum_particle_j) / run_momentum
+            #   one line per particle pair
+            # ------------------------------------------------------------------
+            m = len(tof_pairs)
+            fig2, axes2 = plt.subplots(1, m, figsize=(6 * m, 5), sharey=False, squeeze=False)
+            axes2 = axes2[0]
+    
+            particle_pairs = list(itertools.combinations(particles, 2))
+    
+            for j, tof_pair in enumerate(tof_pairs):
+                ax = axes2[j]
+                ax2 = ax.twinx()
+                subset = df[df["TOF_pair"] == tof_pair]
+    
+                if len(particle_pairs) == 0:
+                    ax.text(
+                        0.5, 0.5, "Only one particle type present\n(need \u2265 2 to compare)",
+                        ha="center", va="center", transform=ax.transAxes, fontsize=10,
+                        color="#777777",
+                    )
+                else:
+                    for k, (p_i, p_j) in enumerate(particle_pairs):
+                        color = _PARTICLE_PAIR_PALETTE[k % len(_PARTICLE_PAIR_PALETTE)]
+                        di = subset[subset["particle"] == p_i].set_index("frac_biais")["momentum"]
+                        dj = subset[subset["particle"] == p_j].set_index("frac_biais")["momentum"]
+                        common = di.index.intersection(dj.index).sort_values()
+                        if len(common) == 0:
+                            continue
+    
+                        y = (di.loc[common] - dj.loc[common]) / run_momentum
+                        ax.plot(
+                            np.array(common), np.array(y),
+                            marker="o", markersize=5, linewidth=1.5,
+                            color=color, label=f"{p_i} $-$ {p_j}",
+                        )
+
+                        ax2.plot(
+                            np.array(common), np.array(y) * run_momentum,
+                            marker="o", markersize=5, linewidth=1.5,
+                            color=color,
+                        )
+                    ax.legend(fontsize=8, loc="best")
+    
+                ax.axhline(0, color="black", linewidth=0.7, alpha=0.5)
+                ax.set_xlabel("Fractional bias applied (frac_biais)")
+                ax.set_ylabel("(momentum$_i$ $-$ momentum$_j$) / p$_0$")
+                ax2.set_ylabel("Momentum difference (MeV/c)")
+                ax.set_title(tof_pair)
+                ax.set_ylim(-y_lim, y_lim)
+                ax2.set_ylim(-y_lim * run_momentum, y_lim* run_momentum)
+
+                
+    
+            fig2.suptitle(f"Run {self.run_number} ({self.run_momentum} MeV/c)")
+            fig2.tight_layout()
+    
+            # ------------------------------------------------------------------
+            # Save
+            # ------------------------------------------------------------------
+            save_dir = os.path.dirname(save_path)
+            if save_dir:
+                os.makedirs(save_dir, exist_ok=True)
+    
+            path1 = f"{save_path}_per_particle_run{self.run_number}.pdf"
+            path2 = f"{save_path}_per_tof_pair_run{self.run_number}.pdf"
+            fig1.savefig(path1, dpi=150, bbox_inches="tight")
+            fig2.savefig(path2, dpi=150, bbox_inches="tight")
+    
+            print(f"Saved: {path1}")
+            print(f"Saved: {path2}")
+    
+            return fig1, fig2
+
+    def save_momentum_mismatch_summary(self,
+            df_TOF_checks,
+            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum/",
+        ):
+        """
+        Save a csv summary of the TOF-scale scan, one row per (particle, TOF_pair):
+          - momentum reconstructed with the uncorrected TOF (frac_biais = 1)
+          - frac_biais giving the momentum closest to nominal
+          - range of frac_biais where the momentum is compatible with nominal at 1 sigma
+        """
+        p0 = abs(self.run_momentum)
+        rows = []
+
+        for (particle, tof_pair), d in df_TOF_checks.groupby(["particle", "TOF_pair"]):
+            d = d.sort_values("frac_biais")
+
+            # Uncorrected TOF: the scan point at frac_biais = 1
+            uncorr = d.loc[(d["frac_biais"] - 1.0).abs().idxmin()]
+
+            # Best agreement: momentum closest to nominal
+            best = d.loc[d["offset_nominal"].abs().idxmin()]
+
+            # 1 sigma compatibility: p0 inside [momentum - err_minus, momentum + err_plus]
+            compatible = d[(d["momentum"] - d["mom_err_minus"] <= p0) &
+                           (d["momentum"] + d["mom_err_plus"] >= p0)]
+
+            rows.append({
+                "run_number": self.run_number,
+                "run_momentum": self.run_momentum,
+                "is_kaon_run": self.is_kaon_run,
+                "particle": particle,
+                "TOF_pair": tof_pair,
+                "TOF_uncorrected": uncorr["TOF"],
+                "momentum_uncorrected": uncorr["momentum"],
+                "mom_err_minus_uncorrected": uncorr["mom_err_minus"],
+                "mom_err_plus_uncorrected": uncorr["mom_err_plus"],
+                "best_frac_biais": best["frac_biais"],
+                "momentum_at_best": best["momentum"],
+                "frac_biais_1sigma_min": compatible["frac_biais"].min() if len(compatible) else np.nan,
+                "frac_biais_1sigma_max": compatible["frac_biais"].max() if len(compatible) else np.nan,
+            })
+
+        save_dir = os.path.dirname(save_path)
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
+
+        path = f"{save_path}_momentum_summary_run{self.run_number}.csv"
+        pd.DataFrame(rows).to_csv(path, index=False)
+        print(f"Saved: {path}")
+        return path
+
+                
+        
+                        
+               
+
+            
+                        
             
     def measure_particle_TOF(self):
         '''Measure the TOF for each of the particles accounting for any offsets between the electron TOF and L/c'''

@@ -6,7 +6,7 @@ class DataLoader:
     A class for loading data the processed WCTE data and apply data quality cuts
     """
 
-    def __init__(self, file_name, branches_to_load=None):
+    def __init__(self, file_name, branches_to_load=None, production="1_0"):
         #if branches to load is none then load all branches are loaded
         self.file_name = file_name
         self.branches_to_load = branches_to_load
@@ -37,6 +37,20 @@ class DataLoader:
         self.mPMT_data_quality_cuts = False
         self.vme_event_quality_cuts = False
         self.t5_event_quality_cuts = False
+
+        #Print important information about the run
+        vme_run_info = self.get_vme_analysis_run_info()
+        if vme_run_info["is_kaon_run"] == True:
+            print("This is a kaon run.")
+
+        vme_scalar_result = self.get_vme_analysis_scalar_results()
+        if production != "1_0":
+            if vme_scalar_result["use_TOF_instead_of_ACT_pi_mu"] == True:
+                print("CAREFUL: The template selection uses the TOF instead of the ACT for separating the electrons, muons and pions in this run.")
+
+        
+
+
 
 
     def iterate(self, verbose=False,**kwargs):

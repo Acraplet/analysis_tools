@@ -381,7 +381,11 @@ class SelectionMonitor:
                 
                     lo, hi = float(10.0), float(min(values.max()*1.8, 45))
                 else:
-                    lo, hi = float(values.min() * 0.8), float(values.max() * 1.2)
+                    if values.min() < 0:
+                        lo, hi = float(values.min() * 1.2), float(values.max() * 1.2)
+
+                    else:             
+                        lo, hi = float(values.min() * 0.8), float(values.max() * 1.2)
                 
                 if lo == hi:
                     lo, hi = lo - 1.0, hi + 1.0

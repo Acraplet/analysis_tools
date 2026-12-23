@@ -159,7 +159,11 @@ if __name__ == "__main__":
             beam_cmd.append("--is_kaon_run")
         # Runs which separate e/mu/pi with TOF instead of the ACTs
         # (low momentum only: TOF cannot separate e/mu/pi in runs 1569-1571, 1400-1500 MeV/c)
-        emupi_tof_runs_list = [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1582, 1586]
+        # 2156-2219: missing_act runs below 300 MeV/c (2176, 2177, 2180 at 300-400 MeV/c are not included)
+        emupi_tof_runs_list = [1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543, 1582, 1586,
+                               2156, 2157, 2158, 2160, 2161, 2163, 2165, 2166, 2167, 2171, 2172,
+                               2181, 2183, 2185, 2187, 2189, 2191, 2192, 2195,
+                               2214, 2215, 2216, 2217, 2219]
         if int(args.run_number) in emupi_tof_runs_list:
             beam_cmd.extend(["--use_emupi_TOF_separation", "--no_acts"])
         print(f"[BEAM ANALYSIS] Command: {' '.join(beam_cmd)}", flush=True)

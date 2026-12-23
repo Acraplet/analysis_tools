@@ -46,6 +46,9 @@ _PARTICLE_PAIR_PALETTE = [
     "#56B4E9",  # sky blue
 ]
 
+#account for mis-calibration in VME timing
+FACTOR_TIMING_CALIBRATION = 1/1.024
+
 
 #Helper functions for file reading, written by Sahar
 def stage_local(src_eos_path: str, min_free_gb=20, min_bytes=1_000_000) -> str:
@@ -482,7 +485,7 @@ class BeamAnalysis:
 
 
 
-        electron_tof_offset = 2*0.626 #ns
+        electron_tof_offset = 2*0.626  * FACTOR_TIMING_CALIBRATION #ns
 
         self.proton_tof_cut = proton_tof_cut_array[0] - electron_tof_offset
         self.deuteron_tof_cut = deuteron_tof_cut_array[0] - electron_tof_offset
@@ -579,7 +582,9 @@ class BeamAnalysis:
             "event_q_t5_missing_tdc": 2,
             "event_q_hc_hit": 3,
             "event_q_t4_missing_qdc": 4,
-            "t5_more_than_one_hit": 5
+            "t5_more_than_one_hit": 5,
+            "T0T1_TOF_less_than_10ns": 6
+
         }
         
         self.digitisation_issues_flag_map = {
@@ -631,6 +636,7 @@ class BeamAnalysis:
                 pbar.update(100)
             
             keep_event = True
+            
             
             #convert the info stored in qdc_ids and charge to be at least 1D (converting scalars to 1D lists)
             qdc_ids_evt = np.atleast_1d(data["beamline_pmt_qdc_ids"][evt_idx])
@@ -715,15 +721,22 @@ class BeamAnalysis:
                 vals = [corrected[ch] for ch in t0_group]
                 #this is the median time of the t0 group, we are using it as a reference to select which channels to include in the average
                 t0_median = np.median(vals)
-                t0_within_20ns = [corrected[ch] for ch in t0_group if abs(corrected[ch] - t0_median) < 20]
+
+                #only include in the average PMTs which have a hit less earlier than 0 since we know they belong in the earliest bunch
+                t0_within_20ns = [corrected[ch] for ch in t0_group if (abs(corrected[ch] - t0_median) < 20 and corrected[ch] < 0)]
+                
                 t0 = sum(t0_within_20ns) / len(t0_within_20ns) if t0_within_20ns else None
 #                 if t0 is None:
 #                     print("t0 is none because the values are: ", vals, "the median is ", t0_median)
 
                #repeat for t1
                 vals = [corrected[ch] for ch in t1_group]
+
+                
                 t1_median = np.median(vals)
-                t1_within_20ns = [corrected[ch] for ch in t1_group if abs(corrected[ch] - t1_median) < 20]
+                #similarly only include events in the first bunch
+                t1_within_20ns = [corrected[ch] for ch in t1_group if (abs(corrected[ch] - t1_median) < 20 and corrected[ch] < 0)]
+
                 t1 = sum(t1_within_20ns) / len(t1_within_20ns) if t1_within_20ns else None
 #                 if t1 is None:
 #                     print("t1 is none because the values are: ", vals, "the median is ", t1_median)
@@ -735,10 +748,11 @@ class BeamAnalysis:
                 t1_second_hit = sum(vals) / len(vals)
 
                 #in case there are no PMTs within 20ns of the median, we are considering that the t0/t1 time is not reliable and we are skipping the event
+
+                
                 if t0 is None or t1 is None:
                     keep_event = False
                     event_q_t0_or_t1_missing_tdc = True
-                
 
            
             #require already that there is a hit in all t4 PMTs
@@ -818,6 +832,9 @@ class BeamAnalysis:
             t0_avgs[evt_idx] = t0
             t1_avgs[evt_idx] = t1
             t4_avgs[evt_idx] = t4
+
+
+                
             
             t0_avgs_second_hit[evt_idx] = t0_second_hit
             t1_avgs_second_hit[evt_idx] = t1_second_hit
@@ -828,6 +845,9 @@ class BeamAnalysis:
             
             t4_l_array_second_hit[evt_idx] = t4_l_second_hit
             t4_r_array_second_hit[evt_idx] = t4_r_second_hit
+
+
+            
             
             t5_avgs[evt_idx] = t5_earliest_time
             
@@ -931,7 +951,8 @@ class BeamAnalysis:
                 "event_q_hc_hit": event_q_hc_hit,
                 "event_q_t4_missing_qdc": event_q_t4_missing_qdc,
                 "t5_more_than_one_hit": t5_more_than_one_hit,
-                "TOF_shorter_than_10ns": False
+                "TOF_shorter_than_10ns": False, # this is modified late
+                
             }
             
             bitmask = write_event_quality_mask(flags, self.reference_flag_map)
@@ -2003,7 +2024,9 @@ class BeamAnalysis:
         if self.emupi_TOF_separation:
             #instead of calculating the TOF with a bias in the momentum find the minimum of the tof distribution that lies close to the nominal tof value:
 
-            bins = np.linspace(10, 20, 100)
+            #up to 60 ns so that the pion TOF is inside the range below ~140 MeV/c (runs 2216, 2217, 2219);
+            #same bin edges as the former np.linspace(10, 20, 100) below 20 ns
+            bins = np.linspace(10, 60, 496)
             fig, ax = plt.subplots(figsize = (8, 6)) 
             electron_tof_offset = 2*0.626 #ns
 
@@ -2027,29 +2050,31 @@ class BeamAnalysis:
 
             
             # Find the bin index with the minimum count in that range
-            min_index_mu = np.argmin(h[mask_mu]) 
-            min_index_pi = np.argmin(h[mask_pi]) 
+            # (nan if the window is empty, e.g. the nominal pion TOF is nan at 80 MeV/c, run 2219)
+            muon_tof_cut = bin_centers[mask_mu][np.argmin(h[mask_mu])] if mask_mu.any() else np.nan
+            pion_tof_cut = bin_centers[mask_pi][np.argmin(h[mask_pi])] if mask_pi.any() else np.nan
 
             #plot vertical lines on the plot at the nominal tof and where the min index actually is
-            ax.axvline(nominal_mu_TOF, color = "blue", linestyle = "--", label = f"Nominal muon TOF: {nominal_mu_TOF:.2f} ns")
-            ax.axvline(bin_centers[mask_mu][min_index_mu], color = "red", linestyle = "--", label = f"Cut line muon TOF: {bin_centers[mask_mu][min_index_mu]:.2f} ns")
-
-            ax.axvline(nominal_pi_TOF, color = "green", linestyle = "--", label = f"Nominal pion TOF: {nominal_pi_TOF:.2f} ns")
-            ax.axvline(bin_centers[mask_pi][min_index_pi], color = "orange", linestyle = "--", label = f"Cut line pion TOF: {bin_centers[mask_pi][min_index_pi]:.2f} ns")
+            for x, color, name in [(nominal_mu_TOF, "blue", "Nominal muon TOF"), (muon_tof_cut, "red", "Cut line muon TOF"),
+                                   (nominal_pi_TOF, "green", "Nominal pion TOF"), (pion_tof_cut, "orange", "Cut line pion TOF")]:
+                if not np.isnan(x):
+                    ax.axvline(x, color = color, linestyle = "--", label = f"{name}: {x:.2f} ns")
             ax.set_xlabel("TOF (ns)", fontsize = 14)
             ax.set_ylabel("Entries", fontsize = 14)
             ax.legend()
             self.pdf_global.savefig(fig)
             plt.close(fig)
 
-            self.muon_tof_cut = bin_centers[mask_mu][min_index_mu]
-            self.pion_tof_cut = bin_centers[mask_pi][min_index_pi]
+            self.muon_tof_cut = muon_tof_cut
+            self.pion_tof_cut = pion_tof_cut
 
 
 
             if np.isnan(self.muon_tof_cut) or np.isnan(self.pion_tof_cut):
                 print("WARNING: could not compute muon/pion TOF cut lines, disabling emupi_TOF_separation")
                 self.emupi_TOF_separation = False
+                #keep the ACT-based selection: do not apply the TOF-based override below
+                return
             else:
                 print(f"TOF-based e/mu separation cut: {self.muon_tof_cut:.2f} ns, mu/pi cut: {self.pion_tof_cut:.2f} ns (evaluated at nominal momentum)")
 
@@ -3093,11 +3118,11 @@ class BeamAnalysis:
                     linestyle="-.",
                     label=
                         f"T0T1 TOF-estimated\n"
-                        f"momentum: "
+                        f"momentum at T09: "
                         rf"${extrapolated_mean_mom:.1f}^{{+{extrapolated_err_mom_plus:.1f}}}_{{-{extrapolated_err_mom_minus:.1f}}}$ MeV/c"
-                        # "\n"
-                        # f"Final: "
-                        # rf"${extrapolated_mean_final_mom:.1f}^{{+{extrapolated_err_final_mom_plus:.1f}}}_{{-{extrapolated_err_final_mom_minus:.1f}}}$ MeV/c"
+                        "\n"
+                        f"at WCTE tank: "
+                        rf"${extrapolated_mean_final_mom:.1f}^{{+{extrapolated_err_final_mom_plus:.1f}}}_{{-{extrapolated_err_final_mom_minus:.1f}}}$ MeV/c"
                     )
 
                     ax.axvline(
@@ -3106,11 +3131,11 @@ class BeamAnalysis:
                     linestyle="-.",
                     label=
                         f"T0T4 TOF-estimated\n"
-                        f"momentum: "
+                        f"momentum at T09: "
                         rf"${extrapolated_mean_mom_t0t4:.1f}^{{+{extrapolated_err_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_mom_t0t4_minus:.1f}}}$ MeV/c"
-                        # "\n"
-                        # f"Final: "
-                        # rf"${extrapolated_mean_final_mom_t0t4:.1f}^{{+{extrapolated_err_final_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_final_mom_t0t4_minus:.1f}}}$ MeV/c"
+                        "\n"
+                        f"at WCTE tank: "
+                        rf"${extrapolated_mean_final_mom_t0t4:.1f}^{{+{extrapolated_err_final_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_final_mom_t0t4_minus:.1f}}}$ MeV/c"
                     )
 
 
@@ -3121,8 +3146,6 @@ class BeamAnalysis:
                     color="g",
                     alpha=0.2
                 )
-
-                
 
                 ax.axvspan(
                     extrapolated_mean_mom_t0t4 - extrapolated_err_mom_t0t4_minus,
@@ -3135,7 +3158,7 @@ class BeamAnalysis:
                 ax.set_xlabel("Momentum at T09 beampipe exit (MeV/c)", fontsize=18)
 
                 ax.legend(fontsize=12)
-
+                # ax.set_xlim(150, 600)
                 ax.grid()
 
                 if particle == "Muons" or particle == "Pions":
@@ -3185,6 +3208,7 @@ class BeamAnalysis:
 
     def investigate_momentum_mismatch(self):   
         particles_tof_names = {
+            "Electrons": "electron",
             "Muons": "muon",
             "Pions": "pion",
             "Protons": "proton",
@@ -3238,13 +3262,22 @@ class BeamAnalysis:
                                     self.give_theoretical_TOF(particle, momentum_guess)
     
             # Include 1.0 exactly so the uncorrected TOF is part of the scan
-            frac_biais_scan = np.sort(np.append(np.linspace(0.975, 1.025, 50), 1.0))
+            frac_biais_scan = np.sort(np.append(np.linspace(0.85, 1.1, 100), [1.0, 0.9765625]))
+         
+            # frac_biais_scan = np.sort(frac_biais_scan)
             for ns_fractional_bais in frac_biais_scan:
-                measured_tof_mean = self.particle_tof_mean[particles_tof_names[particle]] * ns_fractional_bais
+
+                # I believe we need to also offset the referecence electron time 
+                measured_tof_mean = (self.particle_tof_mean[particles_tof_names[particle]] + (self.particle_tof_mean[particles_tof_names["Electrons"]]/ns_fractional_bais - self.particle_tof_mean[particles_tof_names["Electrons"]])) * ns_fractional_bais 
                 
                 measured_tof_error = factor_uncertainty * self.particle_tof_std[particles_tof_names[particle]] * ns_fractional_bais
     
-                measured_tof_t0t4_mean = self.particle_tof_t0t4_mean[particles_tof_names[particle]] * ns_fractional_bais
+                measured_tof_t0t4_mean = (self.particle_tof_t0t4_mean[particles_tof_names[particle]] + (self.particle_tof_t0t4_mean[particles_tof_names["Electrons"]]/ns_fractional_bais - self.particle_tof_t0t4_mean[particles_tof_names["Electrons"]])) * ns_fractional_bais
+
+
+
+                print(f"For 1+e = {ns_fractional_bais:.2f}, the reconstructed {particle} TOF is {measured_tof_mean:.3f} ns (it was before: {self.particle_tof_mean[particles_tof_names[particle]]:3f} ns), nominal TOF: {self.nominal_tof[particle]} ns")
+                print(f"For T0T4 1+e = {ns_fractional_bais:.2f}, the reconstructed {particle} TOF is {measured_tof_t0t4_mean:.3f} ns (it was before: {self.particle_tof_t0t4_mean[particles_tof_names[particle]]:3f} ns)\n")
 
                 measured_tof_t0t4_error = factor_uncertainty_t0t4 * self.particle_tof_t0t4_std[particles_tof_names[particle]] * ns_fractional_bais
                     
@@ -3320,7 +3353,7 @@ class BeamAnalysis:
             df_TOF_checks,
             run_momentum=None,
             run_label=None,
-            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum/",
+            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum_new_new/",
         ):
             """
             Make two diagnostic figures from a TOF-pair momentum-reconstruction scan.
@@ -3533,7 +3566,7 @@ class BeamAnalysis:
 
     def save_momentum_mismatch_summary(self,
             df_TOF_checks,
-            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum/",
+            save_path="/eos/user/a/acraplet/analysis_tools/plot_investigate_momentum_new_new/",
         ):
         """
         Save a csv summary of the TOF-scale scan, one row per (particle, TOF_pair):
@@ -3580,6 +3613,15 @@ class BeamAnalysis:
         path = f"{save_path}_momentum_summary_run{self.run_number}.csv"
         pd.DataFrame(rows).to_csv(path, index=False)
         print(f"Saved: {path}")
+
+        # Full scan, one row per (particle, TOF_pair, frac_biais): used to plot the momentum at any TOF scaling
+        scan = df_TOF_checks.copy()
+        scan.insert(0, "is_kaon_run", self.is_kaon_run)
+        scan.insert(0, "run_momentum", self.run_momentum)
+        scan.insert(0, "run_number", self.run_number)
+        scan_path = f"{save_path}_momentum_scan_run{self.run_number}.csv"
+        scan.to_csv(scan_path, index=False)
+        print(f"Saved: {scan_path}")
         return path
 
                 
@@ -3712,12 +3754,18 @@ class BeamAnalysis:
         print(f"The time difference between the reconstructed electron TOF and L/c (T0T4) = {L_t0t4/(c * 10**2):.3f} is {t0_t0t4:.3f} ns")
         
         #Correct the TOF by this offset, decide to make a new column, cleaner
-        self.df["tof_corr"] = self.df["tof"] + t0
-        self.df["tof_t0t4_corr"] = self.df["tof_t0t4"] + t0_t0t4
+        #also apply the timing calibration since 25ps of LSB is actually 24.41ps, see slides from Wednesday 9th December 2026 anaylysis meeting. 
+        self.df["tof_corr"] = ((self.df["tof"] + t0) + (L/(c * 10**2)/FACTOR_TIMING_CALIBRATION - L/(c * 10**2))) * FACTOR_TIMING_CALIBRATION
+
+
+
+
+        self.df["tof_t0t4_corr"] = ((self.df["tof_t0t4"] + t0_t0t4)+ (L_t0t4/(c * 10**2)/FACTOR_TIMING_CALIBRATION - L_t0t4/(c * 10**2))) * FACTOR_TIMING_CALIBRATION
 
         #Useful to store the corrected TOF for all events, in case we want to look at those other triggers
-        self.df_all["tof_corr"] = self.df_all["tof"] + t0
-        self.df_all["tof_t0t4_corr"] = self.df_all["tof_t0t4"] + t0_t0t4
+        self.df_all["tof_corr"] = ((self.df_all["tof"] + t0) + (L/(c * 10**2)/FACTOR_TIMING_CALIBRATION - L/(c * 10**2))) * FACTOR_TIMING_CALIBRATION
+        
+        self.df_all["tof_t0t4_corr"] = ((self.df_all["tof_t0t4"] + t0_t0t4)+ (L_t0t4/(c * 10**2)/FACTOR_TIMING_CALIBRATION - L_t0t4/(c * 10**2))) * FACTOR_TIMING_CALIBRATION
 
         #if the corrected TOF is less than 10ns, the event is unphysical, raising the corresponding bitmask flag
         self.df_all["evt_quality_bitmask"] = self.df_all["evt_quality_bitmask"].astype("int64")
@@ -3980,6 +4028,9 @@ class BeamAnalysis:
                 ax.plot(bins_tof, gaussian(bins_tof, p[0], p[1], p[2]), "--", color = "k")
         elif self.is_kaon_run:
             ax.plot(bins_tof, gaussian(bins_tof, popt_mu[0], popt_mu[1], popt_mu[2]), "--", color = "k")
+        else:
+            #muons and pions are shown as a single population, plot their combined fit
+            ax.plot(bins_tof, gaussian(bins_tof, popt_mu_and_pi[0], popt_mu_and_pi[1], popt_mu_and_pi[2]), "--", color = "k")
         
         
         if there_is_proton:

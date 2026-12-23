@@ -17,7 +17,7 @@ import argparse
 import os
 
 # Number of events to read in debug mode
-DEBUG_N_EVENTS = 5000
+DEBUG_N_EVENTS = 50000
 
 
 def parse_args():
@@ -155,6 +155,15 @@ for input_file in args.input_files:
         #We take the the error on the tof for each trigger is the resolution of the TS0-TS1 measurement
         #Taken as the std of the gaussian fit to the electron TOF
         ana.estimate_particle_momentum()
+
+
+        # #a new function to verify why we have some discrepancies between VME and BRB information
+        # print("\n Now investigating the mismatch between the momentum estimated by the tank and the VME \n")
+        # df_TOF_checks = ana.investigate_momentum_mismatch()
+
+        # #here we are checking how tweaking the value of 1ns changes both the agreement across particles and to the nominal momentum
+        # ana.plot_momentum_mismatch(df_TOF_checks)
+        # ana.save_momentum_mismatch_summary(df_TOF_checks)
 
 
         #estimate the number of events per POT

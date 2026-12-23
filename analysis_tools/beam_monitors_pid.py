@@ -2387,8 +2387,9 @@ class BeamAnalysis:
 
         return momentum, total_tof, total_length
     
-    def give_theoretical_TOF(self, particle, initial_momentum_guess, verbose = False):
-        '''This function returns the T0-T1, T0-T4 and T4-T1 TOFs that a given particle would have  for a given initial momentum (which can be a scalar or an array). It is a stepper function that propagates the momentum at each step, adding up the travel time to form the total TOF and taking into account the momentum lost at each step based on pre-calculated G4 tables and accurate beam material budget surveys.'''
+    def give_theoretical_TOF(self, particle, initial_momentum_guess, verbose = False, return_momentum_before_T5 = False):
+        '''This function returns the T0-T1, T0-T4 and T4-T1 TOFs that a given particle would have  for a given initial momentum (which can be a scalar or an array). It is a stepper function that propagates the momentum at each step, adding up the travel time to form the total TOF and taking into account the momentum lost at each step based on pre-calculated G4 tables and accurate beam material budget surveys.
+        If return_momentum_before_T5 is True, the momentum just before the first layer of T5 is returned as an additional, last, output.'''
     
         #read the detector positions and dimensions from the yaml file 
         det_module = db.from_yaml("../include/wcte_beam_detectors.yaml")
@@ -2537,8 +2538,15 @@ class BeamAnalysis:
         # when is_kaon_run, the "Muons" selection actually contains kaons: use kaon mass for propagation
         particle_for_propagation = "Kaons" if (self.is_kaon_run and particle == "Muons") else particle
 
+        #momentum when reaching the upstream face of T5, filled in the loop below
+        momentum_before_T5 = None
+
         #now propagate that momentum through all the layers
         for l, layer_name in enumerate(array_layers_name):
+            #first layer of T5: save the momentum before any loss in T5 (copy: return_losses modifies it in place)
+            if momentum_before_T5 is None and layer_name.startswith("T5_"):
+                momentum_before_T5 = live_momentum.copy()
+
             #We need to chose the number of steps per layer
             #if larger than 20 cm then it's probably air and we want somewhat large
             if array_layers_thickness[l] > 20e-2:
@@ -2585,9 +2593,13 @@ class BeamAnalysis:
             if sum(mask) != 0:
                 initial_momentum_guess = initial_momentum_guess[mask]
                 live_momentum = live_momentum[mask]
+                momentum_before_T5 = momentum_before_T5[mask]
                 T0T1_theoretical_TOF = T0T1_theoretical_TOF[mask]
                 T0T4_theoretical_TOF = T0T4_theoretical_TOF[mask]
                 T4T1_theoretical_TOF = T4T1_theoretical_TOF[mask]
+
+        if return_momentum_before_T5:
+            return initial_momentum_guess, live_momentum, T0T1_theoretical_TOF, T0T4_theoretical_TOF, T4T1_theoretical_TOF, momentum_before_T5
 
         return initial_momentum_guess, live_momentum, T0T1_theoretical_TOF, T0T4_theoretical_TOF, T4T1_theoretical_TOF
 
@@ -2925,6 +2937,15 @@ class BeamAnalysis:
         self.particle_mom_final_mean_t0t4_err_minus = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
         self.particle_mom_final_mean_t0t4_err_plus  = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
 
+        # momentum just before T5, from the T0T1 and the T0T4 tof
+        self.particle_mom_before_T5_mean = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+        self.particle_mom_before_T5_mean_err_minus = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+        self.particle_mom_before_T5_mean_err_plus  = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+
+        self.particle_mom_before_T5_mean_t0t4 = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+        self.particle_mom_before_T5_mean_t0t4_err_minus = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+        self.particle_mom_before_T5_mean_t0t4_err_plus  = {"electron": 0,"muon": 0,"pion": 0,"proton": 0,"deuteron":0,"helium3":0,"triton":0}
+
         #Make the TOF error a constant fraction of the sigma so the electron TOF uncertainty is 0.05ns (it should be the smallest)
         factor_uncertainty = min(0.05/self.particle_tof_std["electron"], 1)
 
@@ -2972,8 +2993,8 @@ class BeamAnalysis:
                 elif particle == "Triton":
                     momentum_guess = np.linspace(800, 3000, 66)
 
-                initial_momentum_th, final_momentum_th, T0T1_TOF_th, T0T4_TOF_th, T4T1_TOF_th = \
-                    self.give_theoretical_TOF(particle, momentum_guess)
+                initial_momentum_th, final_momentum_th, T0T1_TOF_th, T0T4_TOF_th, T4T1_TOF_th, momentum_before_T5_th = \
+                    self.give_theoretical_TOF(particle, momentum_guess, return_momentum_before_T5 = True)
 
                 
 
@@ -3076,6 +3097,28 @@ class BeamAnalysis:
                         True
                     )
                 
+                # --- momentum before T5, from T0T1 and T0T4 ---
+                #particles that stop before T5 have a nan momentum there: remove them, find_momentum returns 0 otherwise
+                reaches_T5 = ~np.isnan(momentum_before_T5_th)
+
+                mom_before_T5, err_mom_before_T5_minus, err_mom_before_T5_plus = \
+                    self.find_momentum(
+                        momentum_before_T5_th[reaches_T5],
+                        T0T1_TOF_th[reaches_T5],
+                        measured_tof_mean,
+                        measured_tof_error,particle,
+                        True
+                    )
+
+                mom_before_T5_t0t4, err_mom_before_T5_t0t4_minus, err_mom_before_T5_t0t4_plus = \
+                    self.find_momentum(
+                        momentum_before_T5_th[reaches_T5],
+                        T0T4_TOF_th[reaches_T5],
+                        measured_tof_t0t4_mean,
+                        measured_tof_t0t4_error,particle,
+                        True
+                    )
+
                 if np.isnan(extrapolated_mean_mom) or np.isnan(extrapolated_mean_final_mom):
                     raise Exception(
                         f"We could not extrapolate the momentum for {particle} "
@@ -3121,6 +3164,9 @@ class BeamAnalysis:
                         f"momentum at T09: "
                         rf"${extrapolated_mean_mom:.1f}^{{+{extrapolated_err_mom_plus:.1f}}}_{{-{extrapolated_err_mom_minus:.1f}}}$ MeV/c"
                         "\n"
+                        f"before T5: "
+                        rf"${mom_before_T5:.1f}^{{+{err_mom_before_T5_plus:.1f}}}_{{-{err_mom_before_T5_minus:.1f}}}$ MeV/c"
+                        "\n"
                         f"at WCTE tank: "
                         rf"${extrapolated_mean_final_mom:.1f}^{{+{extrapolated_err_final_mom_plus:.1f}}}_{{-{extrapolated_err_final_mom_minus:.1f}}}$ MeV/c"
                     )
@@ -3133,6 +3179,9 @@ class BeamAnalysis:
                         f"T0T4 TOF-estimated\n"
                         f"momentum at T09: "
                         rf"${extrapolated_mean_mom_t0t4:.1f}^{{+{extrapolated_err_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_mom_t0t4_minus:.1f}}}$ MeV/c"
+                        "\n"
+                        f"before T5: "
+                        rf"${mom_before_T5_t0t4:.1f}^{{+{err_mom_before_T5_t0t4_plus:.1f}}}_{{-{err_mom_before_T5_t0t4_minus:.1f}}}$ MeV/c"
                         "\n"
                         f"at WCTE tank: "
                         rf"${extrapolated_mean_final_mom_t0t4:.1f}^{{+{extrapolated_err_final_mom_t0t4_plus:.1f}}}_{{-{extrapolated_err_final_mom_t0t4_minus:.1f}}}$ MeV/c"
@@ -3202,6 +3251,15 @@ class BeamAnalysis:
                 self.particle_mom_final_mean_t0t4[particles_tof_names[particle]] = extrapolated_mean_final_mom_t0t4
                 self.particle_mom_final_mean_t0t4_err_minus[particles_tof_names[particle]] = extrapolated_err_final_mom_t0t4_minus
                 self.particle_mom_final_mean_t0t4_err_plus[particles_tof_names[particle]] = extrapolated_err_final_mom_t0t4_plus
+
+                # --- Save momentum before T5, from T0T1 and T0T4 ---
+                self.particle_mom_before_T5_mean[particles_tof_names[particle]] = mom_before_T5
+                self.particle_mom_before_T5_mean_err_minus[particles_tof_names[particle]] = err_mom_before_T5_minus
+                self.particle_mom_before_T5_mean_err_plus[particles_tof_names[particle]] = err_mom_before_T5_plus
+
+                self.particle_mom_before_T5_mean_t0t4[particles_tof_names[particle]] = mom_before_T5_t0t4
+                self.particle_mom_before_T5_mean_t0t4_err_minus[particles_tof_names[particle]] = err_mom_before_T5_t0t4_minus
+                self.particle_mom_before_T5_mean_t0t4_err_plus[particles_tof_names[particle]] = err_mom_before_T5_t0t4_plus
 
         print("Initial momentum reconstructed: ", self.particle_mom_mean)        
 
@@ -4818,7 +4876,15 @@ class BeamAnalysis:
                     self.particle_mom_final_mean_t0t4_err_minus),
 
                     ("momentum_t0t4_at_WCTE_window_err_plus",
-                    self.particle_mom_final_mean_t0t4_err_plus)
+                    self.particle_mom_final_mean_t0t4_err_plus),
+
+                    #momentum just before T5
+                    ("momentum_before_T5_mean", self.particle_mom_before_T5_mean),
+                    ("momentum_before_T5_err_minus", self.particle_mom_before_T5_mean_err_minus),
+                    ("momentum_before_T5_err_plus", self.particle_mom_before_T5_mean_err_plus),
+                    ("momentum_t0t4_before_T5_mean", self.particle_mom_before_T5_mean_t0t4),
+                    ("momentum_t0t4_before_T5_err_minus", self.particle_mom_before_T5_mean_t0t4_err_minus),
+                    ("momentum_t0t4_before_T5_err_plus", self.particle_mom_before_T5_mean_t0t4_err_plus)
 
                 ]:
 
